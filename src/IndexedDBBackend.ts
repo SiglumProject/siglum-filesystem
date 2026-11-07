@@ -194,6 +194,9 @@ export class IndexedDBBackend implements FileSystemBackend {
     return new Promise((resolve, reject) => {
       // Use relaxed durability for faster writes (10x improvement)
       const transaction = db.transaction([IDB_FILES_STORE], 'readwrite', { durability: 'relaxed' })
+      // A successful put can still be rolled back before the transaction commits.
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error ?? new DOMException('Binary write aborted', 'AbortError'))
       const store = transaction.objectStore(IDB_FILES_STORE)
 
       // Check if file exists to preserve ctime
@@ -209,11 +212,8 @@ export class IndexedDBBackend implements FileSystemBackend {
           ctime: existing?.ctime ?? now
         }
 
-        const putRequest = store.put(file)
-        putRequest.onsuccess = () => resolve()
-        putRequest.onerror = () => reject(putRequest.error)
+        store.put(file)
       }
-      getRequest.onerror = () => reject(getRequest.error)
     })
   }
 
@@ -501,44 +501,22 @@ export class IndexedDBBackend implements FileSystemBackend {
    * Read multiple files in a single transaction (more efficient for batch reads)
    */
   async readBinaryBatch(paths: string[]): Promise<Map<string, Uint8Array>> {
-    const db = await this.getDB()
     const results = new Map<string, Uint8Array>()
-
+    if (!paths.length) return results
+    const db = await this.getDB()
     return new Promise((resolve, reject) => {
       const transaction = db.transaction([IDB_FILES_STORE], 'readonly')
       const store = transaction.objectStore(IDB_FILES_STORE)
-      let pending = paths.length
-
-      if (pending === 0) {
-        resolve(results)
-        return
-      }
-
+      transaction.oncomplete = () => resolve(results)
+      transaction.onabort = () => reject(transaction.error ?? new DOMException('Binary batch read aborted', 'AbortError'))
+      transaction.onerror = () => reject(transaction.error ?? new DOMException('Binary batch read failed', 'UnknownError'))
       for (const path of paths) {
-        const normalized = this.normalizePath(path)
-        const request = store.get(normalized)
-
+        const request = store.get(this.normalizePath(path))
         request.onsuccess = () => {
           const file = request.result as StoredFile | undefined
-          if (file) {
-            if (file.isBinary) {
-              results.set(path, file.content as Uint8Array)
-            } else {
-              const encoder = new TextEncoder()
-              results.set(path, encoder.encode(file.content as string))
-            }
-          }
-          pending--
-          if (pending === 0) resolve(results)
-        }
-
-        request.onerror = () => {
-          pending--
-          if (pending === 0) resolve(results)
+          if (file) results.set(path, file.isBinary ? file.content as Uint8Array : new TextEncoder().encode(file.content as string))
         }
       }
-
-      transaction.onerror = () => reject(transaction.error)
     })
   }
 

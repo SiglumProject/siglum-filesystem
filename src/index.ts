@@ -57,6 +57,7 @@ export type {
   FileSystemEventHandler,
   WriteOptions,
   WriteBinaryBatchEntry,
+  ReadBinaryBatchOptions,
   WriteBinaryBatchOptions
 } from './types.js'
 

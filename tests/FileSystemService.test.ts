@@ -121,6 +121,42 @@ describe('FileSystemService', () => {
       expect(results.has('/unmounted/file.bin')).toBe(false)
     })
 
+    test('can match individual reads for compressed files and omit missing paths', async () => {
+      const path = testPath + '/compressed.bin'
+      const bytes = new Uint8Array([1, 2, 3, 4])
+      await service.writeBinary(path, bytes, { compress: true })
+
+      const raw = await service.readBinaryBatch([path])
+      expect(raw.get(path)?.slice(0, 2)).toEqual(new Uint8Array([0x1f, 0x8b]))
+      const decoded = await service.readBinaryBatch([path, testPath + '/missing.bin'], { autoDecompress: true })
+      expect(decoded).toEqual(new Map([[path, await service.readBinary(path)]]))
+      expect(decoded.get(path)).toEqual(bytes)
+    })
+
+    test('preserves stored bytes when decompression fails', async () => {
+      const path = testPath + '/damaged.bin'
+      const bytes = new Uint8Array([0x1f, 0x8b, 8, 0])
+      await service.writeBinary(path, bytes)
+      await expect(service.readBinary(path)).rejects.toThrow()
+      await expect(service.readBinaryBatch([path], { autoDecompress: true })).rejects.toThrow()
+      expect(await service.readBinary(path, { autoDecompress: false })).toEqual(bytes)
+    })
+
+    test('propagates fallback-backend read failures', async () => {
+      const failure = new DOMException('Read interrupted', 'AbortError')
+      service.mount('/fallback', { name: 'synthetic', readBinary: async () => { throw failure } } as any)
+      await expect(service.readBinaryBatch(['/fallback/draft.tex'])).rejects.toBe(failure)
+    })
+
+    test('omits fallback-backend missing files while retaining successful reads', async () => {
+      service.mount('/fallback', { name: 'synthetic', readBinary: async (path: string) => {
+        if (path.includes('missing')) throw new Error('ENOENT: synthetic missing path')
+        return new Uint8Array([7])
+      } } as any)
+      const result = await service.readBinaryBatch(['/fallback/ok.bin', '/fallback/missing.bin'])
+      expect([...result.keys()]).toEqual(['/fallback/ok.bin'])
+    })
+
     test('handles empty array', async () => {
       const results = await service.readBinaryBatch([])
       expect(results.size).toBe(0)

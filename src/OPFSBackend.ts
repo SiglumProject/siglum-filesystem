@@ -9,6 +9,8 @@
  */
 
 /// <reference path="./globals.d.ts" />
+import { isMissingFile } from './missingFile.js'
+
 import type { FileSystemBackend, FileStats, FileEntry, WriteBinaryBatchEntry, WriteBinaryBatchOptions } from './types.js'
 
 export class OPFSBackend implements FileSystemBackend {
@@ -301,23 +303,36 @@ export class OPFSBackend implements FileSystemBackend {
    */
   async readBinaryBatch(paths: string[]): Promise<Map<string, Uint8Array>> {
     const results = new Map<string, Uint8Array>()
-
-    // Read all files in parallel
-    const readPromises = paths.map(async (path) => {
-      try {
-        const data = await this.readBinary(path)
-        return { path, data }
-      } catch {
-        return { path, data: null }
+    const directories = new Map<string, Promise<FileSystemDirectoryHandle>>()
+    const parentFor = (parts: string[]) => {
+      if (!directories.has('')) directories.set('', this.getRoot())
+      let parent = directories.get('')!
+      let path = ''
+      for (const part of parts) {
+        path = path ? path + '/' + part : part
+        if (!directories.has(path)) directories.set(path, parent.then(directory => directory.getDirectoryHandle(part)))
+        parent = directories.get(path)!
       }
-    })
-
-    const outcomes = await Promise.all(readPromises)
-    for (const { path, data } of outcomes) {
-      if (data) {
-        results.set(path, data)
-      }
+      return parent
     }
+
+    const outcomes = await Promise.all(paths.map(async path => {
+      const parts = this.getPathParts(path)
+      const name = parts.pop()
+      if (!name) return null
+      try {
+        const parent = await parentFor(parts)
+        const handle = await parent.getFileHandle(name)
+        const file = await handle.getFile()
+        return new Uint8Array(await file.arrayBuffer())
+      } catch (error) {
+        if (isMissingFile(error)) return null
+        throw error
+      }
+    }))
+    outcomes.forEach((data, index) => {
+      if (data) results.set(paths[index], data)
+    })
 
     return results
   }

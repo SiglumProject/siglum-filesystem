@@ -16,6 +16,7 @@
  */
 
 import { BACKEND_STORAGE_KEY, IDB_FILES_STORE, IDB_NAME } from './constants.js'
+import { isMissingFile } from './missingFile.js'
 
 import type {
   FileSystemBackend,
@@ -26,6 +27,7 @@ import type {
   WriteOptions,
   WriteBinaryBatchEntry,
   WriteBinaryBatchOptions,
+  ReadBinaryBatchOptions,
 } from './types.js'
 import {
   compress,
@@ -614,9 +616,10 @@ export class FileSystemService {
    * More efficient than individual reads for many small files
    *
    * @param paths - Array of file paths to read
+   * @param options - Enable gzip detection to match individual reads
    * @returns Map of path -> Uint8Array (missing files are omitted)
    */
-  async readBinaryBatch(paths: string[]): Promise<Map<string, Uint8Array>> {
+  async readBinaryBatch(paths: string[], options?: ReadBinaryBatchOptions): Promise<Map<string, Uint8Array>> {
     const results = new Map<string, Uint8Array>()
 
     // Group paths by backend for more efficient batch reads
@@ -639,7 +642,7 @@ export class FileSystemService {
       // Check if backend supports batch reads
       if ('readBinaryBatch' in backend && typeof backend.readBinaryBatch === 'function') {
         const relativePaths = backendPaths.map(p => p.relativePath)
-        const batchResults = await (backend as any).readBinaryBatch(relativePaths)
+        const batchResults = await backend.readBinaryBatch(relativePaths)
         for (const { path, relativePath } of backendPaths) {
           const data = batchResults.get(relativePath)
           if (data) {
@@ -652,14 +655,23 @@ export class FileSystemService {
           try {
             const data = await backend.readBinary(relativePath)
             results.set(path, data)
-          } catch {
-            // File doesn't exist, skip
+          } catch (error) {
+            if (!isMissingFile(error)) throw error
           }
         })
         await Promise.all(readPromises)
       }
     }
 
+    if (!options?.autoDecompress) return results
+
+    // Bound transform scratch instead of opening one stream per cached file.
+    const keys = [...results.keys()]
+    for (let offset = 0; offset < keys.length; offset += 8) {
+      await Promise.all(keys.slice(offset, offset + 8).map(async path => {
+        results.set(path, await autoDecompress(results.get(path)!))
+      }))
+    }
     return results
   }
 

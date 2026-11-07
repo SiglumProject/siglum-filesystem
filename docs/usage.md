@@ -73,8 +73,10 @@ For reading multiple files efficiently:
 
 ```typescript
 const paths = ['/documents/a.txt', '/documents/b.txt', '/documents/c.txt']
-const results = await fileSystem.readBinaryBatch(paths)
-// Returns Map<string, Uint8Array> - missing files are omitted
+const raw = await fileSystem.readBinaryBatch(paths)
+const decoded = await fileSystem.readBinaryBatch(paths, { autoDecompress: true })
+// Both return Map<string, Uint8Array>; only missing files are omitted.
+// Read/decompression failures reject the batch without changing stored bytes.
 ```
 
 For writing multiple files with progress tracking:
@@ -179,7 +181,7 @@ Fallback for browsers without OPFS support.
 - `writeFile(path, content, options?)` - Write text content
 - `readBinary(path)` - Read binary data
 - `writeBinary(path, data, options?)` - Write binary data
-- `readBinaryBatch(paths)` - Read multiple files efficiently (returns `Map<string, Uint8Array>`)
+- `readBinaryBatch(paths, options?)` - Read multiple files efficiently (returns `Map<string, Uint8Array>`)
 - `writeBinaryBatch(entries, options?)` - Write multiple files with progress tracking
 - `deleteFile(path)` - Delete a file
 - `copyFile(src, dest)` - Copy a file

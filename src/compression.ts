@@ -24,12 +24,11 @@
 export async function compress(data: Uint8Array): Promise<Uint8Array> {
   const cs = new CompressionStream('gzip')
   const writer = cs.writable.getWriter()
-  writer.write(data)
-  writer.close()
+  const writing = writer.write(data).then(() => writer.close())
 
-  // Use Response.arrayBuffer() for efficient concatenation (browser-optimized)
+  // Drain concurrently for backpressure and observe both failure paths.
   const response = new Response(cs.readable)
-  const buffer = await response.arrayBuffer()
+  const [buffer] = await Promise.all([response.arrayBuffer(), writing])
   return new Uint8Array(buffer)
 }
 
@@ -42,12 +41,11 @@ export async function compress(data: Uint8Array): Promise<Uint8Array> {
 export async function decompress(data: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('gzip')
   const writer = ds.writable.getWriter()
-  writer.write(data)
-  writer.close()
+  const writing = writer.write(data).then(() => writer.close())
 
-  // Use Response.arrayBuffer() for efficient concatenation (browser-optimized)
+  // Drain concurrently for backpressure and observe both failure paths.
   const response = new Response(ds.readable)
-  const buffer = await response.arrayBuffer()
+  const [buffer] = await Promise.all([response.arrayBuffer(), writing])
   return new Uint8Array(buffer)
 }
 

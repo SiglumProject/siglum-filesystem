@@ -32,6 +32,7 @@ export interface FileSystemBackend {
 
   /** Read file contents as binary */
   readBinary(path: string): Promise<Uint8Array>
+  readBinaryBatch?(paths: string[]): Promise<Map<string, Uint8Array>>
 
   /** Write string content to file */
   writeFile(path: string, content: string): Promise<void>
@@ -112,6 +113,11 @@ export interface WriteBinaryBatchEntry {
 /**
  * Options for batch write operations
  */
+/** Binary batch reads return raw bytes unless decompression is requested. */
+export interface ReadBinaryBatchOptions {
+  autoDecompress?: boolean
+}
+
 export interface WriteBinaryBatchOptions {
   /** Create parent directories if they don't exist (default: true) */
   createParents?: boolean

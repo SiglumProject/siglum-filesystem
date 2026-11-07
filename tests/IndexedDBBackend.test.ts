@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach } from 'bun:test'
+import { describe, expect, test, beforeEach, spyOn } from 'bun:test'
 import './setup'
 import { IndexedDBBackend } from '../src/IndexedDBBackend'
 
@@ -41,6 +41,70 @@ describe('IndexedDBBackend', () => {
       await backend.writeBinary(testPrefix + '/test.bin', data)
       const result = await backend.readBinary(testPrefix + '/test.bin')
       expect(result).toEqual(data)
+    })
+
+    test('rejects an abort after put success and waits for the retry to commit', async () => {
+      const path = testPrefix + '.bin'
+      const data = new Uint8Array([1, 2, 3])
+      const events: string[] = []
+      let abortWrite = true
+      const put = IDBObjectStore.prototype.put
+      const spy = spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+        const request = put.call(this, value, key)
+        if (value.path !== path) return request
+
+        const transaction = this.transaction
+        transaction.addEventListener('abort', () => events.push('abort'))
+        transaction.addEventListener('complete', () => events.push('complete'))
+        request.addEventListener('success', () => {
+          events.push('put')
+          if (abortWrite) transaction.abort()
+        })
+        return request
+      })
+
+      try {
+        await expect(backend.writeBinary(path, data)).rejects.toHaveProperty('name', 'AbortError')
+        expect(events).toEqual(['put', 'abort'])
+        expect(await backend.exists(path)).toBe(false)
+
+        abortWrite = false
+        await backend.writeBinary(path, data)
+        expect(events).toEqual(['put', 'abort', 'put', 'complete'])
+        expect(await backend.readBinary(path)).toEqual(data)
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    test('rejects a batch transaction aborted after its read succeeds', async () => {
+      const path = testPrefix + '.bin'
+      const bytes = new Uint8Array([8, 9])
+      await backend.writeBinary(path, bytes)
+      const get = IDBObjectStore.prototype.get
+      let abortNext = true
+      const spy = spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+        const request = get.call(this, key)
+        const transaction = this.transaction
+        if (key === path && transaction.mode === 'readonly') {
+          request.addEventListener('success', () => { if (abortNext) transaction.abort() })
+        }
+        return request
+      })
+      try {
+        await expect(backend.readBinaryBatch([path])).rejects.toHaveProperty('name', 'AbortError')
+        abortNext = false
+        expect(await backend.readBinaryBatch([path])).toEqual(new Map([[path, bytes]]))
+      } finally { spy.mockRestore() }
+    })
+
+    test('does not open a database for an empty binary batch', async () => {
+      const empty = new IndexedDBBackend('synthetic-empty-batch')
+      const spy = spyOn(indexedDB, 'open')
+      try {
+        expect(await empty.readBinaryBatch([])).toEqual(new Map())
+        expect(spy).not.toHaveBeenCalled()
+      } finally { spy.mockRestore() }
     })
 
     test('handles empty binary data', async () => {

@@ -25,7 +25,8 @@ console.log(text)
 ```
 
 Mounts select an available backend and preserve existing storage choices.
-Text and binary files stay in the browser's local storage.
+Text and binary files stay in the browser's local storage. Batch reads can
+optionally decompress gzip data; see the [usage guide](docs/usage.md#batch-operations).
 
 Use a mount namespace when separate projects need isolated storage.
 Backend selection, recovery behavior, and worker access are covered in the
